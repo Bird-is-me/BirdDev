@@ -1,386 +1,127 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server/index.js';
+import { hashPassword } from '../server/auth.js';
 
-async function startServer({ dataDir } = {}) {
-  const dir = dataDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'birddev-test-')));
-  const app = createApp({ dataDir: dir });
-  const server = app.listen(0, '0.0.0.0');
-  await new Promise((resolve) => server.once('listening', resolve));
-  const { port } = server.address();
-  const base = `http://127.0.0.1:${port}`;
+async function startServer(dataDir) {
+  const app = createApp({ dataDir });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  let closed = false;
+  return {
+    base,
+    store: app.locals.store,
+    async stop() {
+      if (closed) return;
+      closed = true;
+      await new Promise((resolve) => server.close(resolve));
+      app.locals.store.close();
+    },
+  };
+}
 
-  const client = () => {
-    const jar = new Map();
-    const call = async (route, options = {}) => {
-      const headers = { 'content-type': 'application/json', ...(options.headers || {}) };
-      if (options.cookie) {
-        headers.cookie = options.cookie;
-      } else if (jar.size) {
-        headers.cookie = [...jar.entries()].map(([name, value]) => `${name}=${value}`).join('; ');
-      }
-      const res = await fetch(base + route, { ...options, headers });
-      const text = await res.text();
-      let json = null;
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'birddev-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function serverFor(t, dataDir) {
+  const srv = await startServer(dataDir);
+  t.after(() => srv.stop());
+  return srv;
+}
+
+class Client {
+  constructor(base) {
+    this.base = base;
+    this.cookie = null;
+  }
+
+  updateCookies(setCookies) {
+    for (const header of setCookies) {
+      const pair = header.split(';')[0].trim();
+      const eq = pair.indexOf('=');
+      if (eq === -1) continue;
+      const name = pair.slice(0, eq);
+      const value = pair.slice(eq + 1);
+      if (name === 'birddev_session') this.cookie = value ? `${name}=${value}` : null;
+    }
+  }
+
+  async call(pathname, { method = 'GET', body, rawBody, headers = {} } = {}) {
+    const reqHeaders = { ...headers };
+    if (this.cookie) reqHeaders.cookie = this.cookie;
+    let payload;
+    if (rawBody !== undefined) {
+      payload = rawBody;
+      reqHeaders['content-type'] ??= 'application/json';
+    } else if (body !== undefined) {
+      payload = JSON.stringify(body);
+      reqHeaders['content-type'] = 'application/json';
+    }
+    const res = await fetch(`${this.base}${pathname}`, { method, headers: reqHeaders, body: payload });
+    const setCookies = res.headers.getSetCookie?.() ?? [];
+    this.updateCookies(setCookies);
+    const text = await res.text();
+    let json = null;
+    if (text) {
       try {
-        json = text ? JSON.parse(text) : null;
+        json = JSON.parse(text);
       } catch {
         json = null;
       }
-      const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
-      for (const raw of setCookies) {
-        const [pair, ...attrs] = raw.split(';');
-        const index = pair.indexOf('=');
-        if (index < 0) continue;
-        const name = pair.slice(0, index).trim();
-        const value = pair.slice(index + 1).trim();
-        const expired = value === '' || attrs.some((attr) => /^\s*max-age=0\s*$/i.test(attr));
-        if (expired) jar.delete(name);
-        else jar.set(name, value);
-      }
-      return { status: res.status, json, text, headers: res.headers, setCookies };
-    };
-    return { call, jar };
-  };
-
-  const stop = async () => {
-    await new Promise((resolve) => {
-      server.close(resolve);
-      server.closeAllConnections?.();
-    });
-    app.locals.store.close();
-  };
-  return { app, stop, client, dataDir: dir };
-}
-
-const account = (overrides = {}) => ({
-  name: 'Ada Lovelace',
-  email: 'ada@example.com',
-  password: 'correct-horse-8',
-  ...overrides,
-});
-
-const post = (body) => ({ method: 'POST', body: JSON.stringify(body) });
-
-async function signup(call, overrides = {}) {
-  return call('/api/auth/signup', post(account(overrides)));
-}
-
-test('health is public while library endpoints require a signed-in user', async () => {
-  const { stop, client, dataDir } = await startServer();
-  const api = client();
-  try {
-    const health = await api.call('/api/health');
-    assert.equal(health.status, 200);
-    assert.equal(health.json.status, 'ok');
-    assert.equal(health.json.db, 'sqlite');
-
-    const me = await api.call('/api/auth/me');
-    assert.equal(me.status, 200);
-    assert.deepEqual(me.json, { user: null });
-
-    for (const [route, method] of [
-      ['/api/snippets', 'GET'],
-      ['/api/stats', 'GET'],
-      ['/api/tags', 'GET'],
-      ['/api/snippets', 'POST'],
-    ]) {
-      const res = await api.call(route, { method });
-      assert.equal(res.status, 401, `${method} ${route} requires auth`);
-      assert.equal(res.json.error.message, 'Sign in to access your library.');
     }
-
-    const files = await fs.readdir(dataDir);
-    assert.ok(files.includes('birddev.db'), 'SQLite database file is created');
-  } finally {
-    await stop();
-  }
-});
-
-test('signup, login, logout and password security work with SQLite-backed accounts', async () => {
-  const { stop, client, dataDir } = await startServer();
-  const api = client();
-  let userId;
-  try {
-    const invalid = await api.call(
-      '/api/auth/signup',
-      post({ name: ' ', email: 'not-an-email', password: 'short' }),
-    );
-    assert.equal(invalid.status, 400);
-    assert.ok(invalid.json.error.fields.name);
-    assert.ok(invalid.json.error.fields.email);
-    assert.ok(invalid.json.error.fields.password);
-
-    const created = await signup(api.call, {
-      name: 'Ada Lovelace',
-      email: 'Ada@Example.com',
-      password: 'correct-horse-8',
-    });
-    assert.equal(created.status, 201);
-    userId = created.json.user.id;
-    assert.equal(created.json.user.name, 'Ada Lovelace');
-    assert.equal(created.json.user.email, 'Ada@Example.com');
-    assert.ok(created.json.user.createdAt);
-    assert.equal(created.json.user.password, undefined);
-    assert.equal(created.json.user.passwordHash, undefined);
-
-    const setCookie = created.setCookies.join('\n');
-    assert.match(setCookie, /birddev_session=[^;]+/);
-    assert.match(setCookie, /HttpOnly/i);
-    assert.match(setCookie, /SameSite=Lax/i);
-    assert.match(setCookie, /Path=\//);
-
-    const me = await api.call('/api/auth/me');
-    assert.equal(me.status, 200);
-    assert.equal(me.json.user.id, userId);
-    assert.equal(me.json.user.email, 'Ada@Example.com');
-
-    const duplicate = await signup(api.call, {
-      name: 'Ada Again',
-      email: '  ADA@example.com ',
-      password: 'another-secret-9',
-    });
-    assert.equal(duplicate.status, 409);
-    assert.equal(duplicate.json.error.message, 'An account with this email already exists.');
-
-    const db = new DatabaseSync(path.join(dataDir, 'birddev.db'));
-    const row = db
-      .prepare('SELECT email, password_hash, password_salt FROM users WHERE id = ?')
-      .get(userId);
-    db.close();
-    assert.equal(row.email, 'ada@example.com');
-    assert.ok(!String(row.password_hash).includes('correct-horse-8'));
-    assert.match(row.password_hash, /^[0-9a-f]{128}$/);
-    assert.match(row.password_salt, /^[0-9a-f]{32}$/);
-
-    const loggedOut = await api.call('/api/auth/logout', { method: 'POST' });
-    assert.equal(loggedOut.status, 204);
-    const afterLogout = await api.call('/api/auth/me');
-    assert.deepEqual(afterLogout.json, { user: null });
-    const denied = await api.call('/api/snippets');
-    assert.equal(denied.status, 401);
-
-    const wrongPassword = await api.call(
-      '/api/auth/login',
-      post({ email: 'ada@example.com', password: 'wrong-password' }),
-    );
-    assert.equal(wrongPassword.status, 401);
-    assert.equal(wrongPassword.json.error.message, 'Invalid email or password.');
-
-    const unknownEmail = await api.call(
-      '/api/auth/login',
-      post({ email: 'ghost@example.com', password: 'wrong-password' }),
-    );
-    assert.equal(unknownEmail.status, 401);
-    assert.equal(unknownEmail.json.error.message, wrongPassword.json.error.message);
-
-    const login = await api.call(
-      '/api/auth/login',
-      post({ email: '  ADA@Example.com ', password: 'correct-horse-8' }),
-    );
-    assert.equal(login.status, 200);
-    assert.equal(login.json.user.id, userId);
-    assert.equal(login.json.user.email, 'Ada@Example.com');
-    assert.match(login.setCookies.join('\n'), /HttpOnly/i);
-
-    const meAgain = await api.call('/api/auth/me');
-    assert.equal(meAgain.json.user.id, userId);
-  } finally {
-    await stop();
-  }
-});
-
-test('snippets persist in SQLite and are isolated per user across restarts', async () => {
-  const { stop, client, dataDir } = await startServer();
-  const ada = client();
-  const grace = client();
-  let snippetId;
-
-  try {
-    const adaSignup = await signup(ada.call, { name: 'Ada', email: 'ada@example.com' });
-    assert.equal(adaSignup.status, 201);
-    const graceSignup = await signup(grace.call, {
-      name: 'Grace',
-      email: 'grace@example.com',
-      password: 'compiler-1952',
-    });
-    assert.equal(graceSignup.status, 201);
-
-    const created = await ada.call(
-      '/api/snippets',
-      post({
-        title: '  Trim helper ',
-        language: 'JavaScript',
-        tags: 'Utils, async, utils',
-        code: 'export const trim = (s) => s.trim();',
-        description: 'Strips whitespace.',
-      }),
-    );
-    assert.equal(created.status, 201);
-    const snippet = created.json.snippet;
-    snippetId = snippet.id;
-    assert.equal(snippet.title, 'Trim helper');
-    assert.equal(snippet.language, 'javascript');
-    assert.deepEqual(snippet.tags, ['utils', 'async']);
-
-    const fetched = await ada.call(`/api/snippets/${snippetId}`);
-    assert.equal(fetched.status, 200);
-    assert.equal(fetched.json.snippet.code, 'export const trim = (s) => s.trim();');
-
-    const updated = await ada.call(`/api/snippets/${snippetId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ title: 'Trim helper v2', tags: ['utils', 'text'] }),
-    });
-    assert.equal(updated.status, 200);
-    assert.equal(updated.json.snippet.title, 'Trim helper v2');
-    assert.equal(updated.json.snippet.code, 'export const trim = (s) => s.trim();');
-
-    const search = await ada.call('/api/snippets?q=trim%20helper');
-    assert.equal(search.json.snippets.length, 1);
-
-    const byTag = await ada.call('/api/snippets?tag=text');
-    assert.equal(byTag.json.snippets.length, 1);
-    assert.ok(byTag.json.snippets.every((item) => item.tags.includes('text')));
-
-    const byLanguage = await ada.call('/api/snippets?language=javascript');
-    assert.equal(byLanguage.json.snippets.length, 1);
-
-    const stats = await ada.call('/api/stats');
-    assert.deepEqual(stats.json, { snippets: 1, languages: 1, tags: 2 });
-
-    const tags = await ada.call('/api/tags');
-    assert.ok(tags.json.tags.some((tag) => tag.name === 'utils' && tag.count === 1));
-
-    // Second user sees an empty library and cannot read, edit or delete Ada's snippet.
-    const graceList = await grace.call('/api/snippets');
-    assert.equal(graceList.status, 200);
-    assert.deepEqual(graceList.json.snippets, []);
-    const graceStats = await grace.call('/api/stats');
-    assert.deepEqual(graceStats.json, { snippets: 0, languages: 0, tags: 0 });
-    const graceTags = await grace.call('/api/tags');
-    assert.deepEqual(graceTags.json.tags, []);
-    assert.equal((await grace.call(`/api/snippets/${snippetId}`)).status, 404);
-    assert.equal(
-      (
-        await grace.call(`/api/snippets/${snippetId}`, {
-          method: 'PUT',
-          body: JSON.stringify({ title: 'Stolen' }),
-        })
-      ).status,
-      404,
-    );
-    assert.equal(
-      (await grace.call(`/api/snippets/${snippetId}`, { method: 'DELETE' })).status,
-      404,
-    );
-    const stillThere = await ada.call(`/api/snippets/${snippetId}`);
-    assert.equal(stillThere.status, 200);
-    assert.equal(stillThere.json.snippet.title, 'Trim helper v2');
-
-    const header = await fs.readFile(path.join(dataDir, 'birddev.db'));
-    assert.equal(header.subarray(0, 16).toString('latin1'), 'SQLite format 3\u0000');
-  } finally {
-    await stop();
+    return { status: res.status, json, setCookies, headers: res.headers };
   }
 
-  // Restart the server against the same data directory: snippets and accounts come from SQLite.
-  const reopened = await startServer({ dataDir });
-  const ada2 = reopened.client();
-  const grace2 = reopened.client();
-  try {
-    const loginAda = await ada2.call(
-      '/api/auth/login',
-      post({ email: 'ada@example.com', password: 'correct-horse-8' }),
-    );
-    assert.equal(loginAda.status, 200);
-    const loginGrace = await grace2.call(
-      '/api/auth/login',
-      post({ email: 'grace@example.com', password: 'compiler-1952' }),
-    );
-    assert.equal(loginGrace.status, 200);
-
-    const persisted = await ada2.call(`/api/snippets/${snippetId}`);
-    assert.equal(persisted.status, 200);
-    assert.equal(persisted.json.snippet.title, 'Trim helper v2');
-    assert.deepEqual(persisted.json.snippet.tags, ['text', 'utils']);
-
-    assert.equal((await grace2.call(`/api/snippets/${snippetId}`)).status, 404);
-
-    const removed = await ada2.call(`/api/snippets/${snippetId}`, { method: 'DELETE' });
-    assert.equal(removed.status, 204);
-    assert.equal((await ada2.call(`/api/snippets/${snippetId}`)).status, 404);
-    const emptyList = await ada2.call('/api/snippets');
-    assert.deepEqual(emptyList.json.snippets, []);
-  } finally {
-    await reopened.stop();
+  signup(name, email, password) {
+    return this.call('/api/auth/signup', { method: 'POST', body: { name, email, password } });
   }
-});
 
-test('rejects invalid payloads and unknown routes with JSON errors', async () => {
-  const { stop, client } = await startServer();
-  const api = client();
-  try {
-    const signedUp = await signup(api.call);
-    assert.equal(signedUp.status, 201);
-
-    const missing = await api.call('/api/snippets', post({ title: '   ', code: '' }));
-    assert.equal(missing.status, 400);
-    assert.ok(missing.json.error.fields.title);
-    assert.ok(missing.json.error.fields.code);
-
-    const badUpdate = await api.call('/api/snippets/does-not-exist', {
-      method: 'PUT',
-      body: JSON.stringify({ title: 'x' }),
-    });
-    assert.equal(badUpdate.status, 404);
-
-    const unknown = await api.call('/api/nope');
-    assert.equal(unknown.status, 404);
-    assert.ok(unknown.json.error.message);
-
-    const malformed = await api.call('/api/snippets', {
-      method: 'POST',
-      body: '{"title": "broken"',
-    });
-    assert.equal(malformed.status, 400);
-    assert.ok(malformed.json.error.message);
-
-    const langTooLong = await api.call(
-      '/api/snippets',
-      post({ title: 'Long lang', code: 'x', language: 'a'.repeat(80) }),
-    );
-    assert.equal(langTooLong.status, 201);
-    assert.equal(langTooLong.json.snippet.language.length, 30);
-
-    const badLogin = await client().call(
-      '/api/auth/login',
-      post({ email: 'bad', password: '' }),
-    );
-    assert.equal(badLogin.status, 400);
-    assert.ok(badLogin.json.error.fields.email);
-    assert.ok(badLogin.json.error.fields.password);
-
-    const longName = await signup(client().call, {
-      name: 'a'.repeat(41),
-      email: 'other@example.com',
-    });
-    assert.equal(longName.status, 400);
-    assert.ok(longName.json.error.fields.name);
-  } finally {
-    await stop();
+  login(email, password) {
+    return this.call('/api/auth/login', { method: 'POST', body: { email, password } });
   }
-});
+}
 
-test('migrates an existing version 1 database without failing', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'birddev-v1-'));
-  const legacy = new DatabaseSync(path.join(dir, 'birddev.db'));
-  legacy.exec(`
+function readTables(file) {
+  const db = new DatabaseSync(file);
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((row) => row.name);
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  db.close();
+  return { tables, version: Number(version) };
+}
+
+function createLegacyV2Database(file) {
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL UNIQUE,
+      email_display TEXT NOT NULL,
+      name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
     CREATE TABLE snippets (
       id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       language TEXT NOT NULL DEFAULT 'text',
@@ -393,34 +134,301 @@ test('migrates an existing version 1 database without failing', async () => {
       tag TEXT NOT NULL,
       PRIMARY KEY (snippet_id, tag)
     );
+    CREATE INDEX idx_snippets_user_id ON snippets(user_id);
+    CREATE INDEX idx_snippet_tags_tag ON snippet_tags(tag);
+    PRAGMA user_version = 2;
+  `);
+  const { hash, salt } = hashPassword('legacy-pass-9');
+  db.prepare(
+    `INSERT INTO users (id, email, email_display, name, password_hash, password_salt, created_at)
+     VALUES (7, ?, ?, ?, ?, ?, ?)`,
+  ).run('legacy@example.com', 'Legacy@Example.com', 'Legacy User', hash, salt, '2025-01-05T00:00:00.000Z');
+  db.prepare(
+    `INSERT INTO snippets (id, user_id, title, description, language, code, created_at, updated_at)
+     VALUES ('s1', 7, 'Old snippet', 'Legacy row', 'javascript', 'console.log(1)', ?, ?)`,
+  ).run('2025-02-01T00:00:00.000Z', '2025-02-01T00:00:00.000Z');
+  db.prepare("INSERT INTO snippet_tags (snippet_id, tag) VALUES ('s1', 'legacy')").run();
+  db.close();
+}
+
+test('health is public while dashboard requires auth and snippet routes are gone', async (t) => {
+  const dir = tempDir(t);
+  const srv = await serverFor(t, dir);
+  const anon = new Client(srv.base);
+
+  const health = await anon.call('/api/health');
+  assert.equal(health.status, 200);
+  assert.equal(health.json.status, 'ok');
+  assert.equal(health.json.db, 'sqlite');
+
+  const me = await anon.call('/api/auth/me');
+  assert.equal(me.status, 200);
+  assert.equal(me.json.user, null);
+
+  const denied = await anon.call('/api/dashboard');
+  assert.equal(denied.status, 401);
+  assert.equal(denied.json.error.message, 'Sign in to access your dashboard.');
+
+  for (const [method, pathname] of [
+    ['GET', '/api/snippets'],
+    ['POST', '/api/snippets'],
+    ['GET', '/api/snippets/s1'],
+    ['PUT', '/api/snippets/s1'],
+    ['DELETE', '/api/snippets/s1'],
+    ['GET', '/api/stats'],
+    ['GET', '/api/tags'],
+  ]) {
+    const res = await anon.call(pathname, { method });
+    assert.equal(res.status, 404, `${method} ${pathname} should be removed`);
+    assert.equal(res.json.error.message, 'Unknown API route.');
+  }
+
+  const { tables, version } = readTables(srv.store.file);
+  assert.equal(version, 3);
+  assert.ok(tables.includes('users'));
+  assert.ok(tables.includes('sessions'));
+  assert.ok(!tables.includes('snippets'));
+  assert.ok(!tables.includes('snippet_tags'));
+});
+
+test('signup, secure session cookies, logout, login and dashboard summary', async (t) => {
+  const dir = tempDir(t);
+  const srv = await serverFor(t, dir);
+  const api = new Client(srv.base);
+
+  const signup = await api.signup('Ada Lovelace', 'Ada@Example.com', 'correct-horse-42');
+  assert.equal(signup.status, 201);
+  assert.equal(signup.json.user.email, 'ada@example.com');
+  assert.equal(signup.json.user.name, 'Ada Lovelace');
+  const userId = signup.json.user.id;
+  assert.equal(typeof userId, 'number');
+  assert.ok(signup.json.user.createdAt);
+  assert.ok(!('passwordHash' in signup.json.user));
+  assert.ok(!('passwordSalt' in signup.json.user));
+
+  const cookieHeader = signup.setCookies.join('\n');
+  assert.match(cookieHeader, /^birddev_session=/m);
+  assert.match(cookieHeader, /HttpOnly/i);
+  assert.match(cookieHeader, /SameSite=Lax/i);
+  assert.match(cookieHeader, /Max-Age=2592000/i);
+  assert.match(cookieHeader, /Path=\//i);
+  assert.ok(api.cookie?.startsWith('birddev_session='));
+
+  const me = await api.call('/api/auth/me');
+  assert.equal(me.status, 200);
+  assert.equal(me.json.user.id, userId);
+
+  const db = new DatabaseSync(srv.store.file);
+  const stored = db
+    .prepare('SELECT password_hash, password_salt FROM users WHERE email = ?')
+    .get('ada@example.com');
+  db.close();
+  assert.ok(stored.password_hash.length >= 32);
+  assert.ok(stored.password_salt.length >= 16);
+  assert.notEqual(stored.password_hash, 'correct-horse-42');
+  assert.notEqual(stored.password_salt, 'correct-horse-42');
+
+  const dashboard = await api.call('/api/dashboard');
+  assert.equal(dashboard.status, 200);
+  const summary = dashboard.json.dashboard;
+  assert.equal(summary.user.id, userId);
+  assert.equal(summary.user.email, 'ada@example.com');
+  assert.deepEqual(Object.keys(summary.stats).sort(), ['accountStatus', 'daysActive', 'memberSince']);
+  assert.equal(summary.stats.daysActive, 1);
+  assert.equal(summary.stats.accountStatus, 'Active');
+  assert.equal(summary.stats.memberSince, signup.json.user.createdAt);
+  assert.deepEqual(Object.keys(summary.system).sort(), ['apiStatus', 'database', 'serverTime']);
+  assert.equal(summary.system.apiStatus, 'Online');
+  assert.equal(summary.system.database, 'SQLite');
+  assert.ok(!Number.isNaN(Date.parse(summary.system.serverTime)));
+  assert.ok(!JSON.stringify(summary).includes('correct-horse-42'));
+
+  const logout = await api.call('/api/auth/logout', { method: 'POST' });
+  assert.equal(logout.status, 204);
+  assert.equal(api.cookie, null);
+  assert.match(logout.setCookies.join('\n'), /Max-Age=0/i);
+
+  const afterLogout = await api.call('/api/auth/me');
+  assert.equal(afterLogout.json.user, null);
+  const dashboardAfterLogout = await api.call('/api/dashboard');
+  assert.equal(dashboardAfterLogout.status, 401);
+
+  const wrongPassword = await api.login('ada@example.com', 'wrong-password-1');
+  assert.equal(wrongPassword.status, 401);
+  assert.equal(wrongPassword.json.error.message, 'Invalid email or password.');
+
+  const login = await api.login('ADA@example.com', 'correct-horse-42');
+  assert.equal(login.status, 200);
+  assert.equal(login.json.user.id, userId);
+  assert.equal(login.json.user.email, 'ada@example.com');
+  assert.ok(login.setCookies.join('\n').includes('birddev_session='));
+
+  const dashboardAgain = await api.call('/api/dashboard');
+  assert.equal(dashboardAgain.status, 200);
+  assert.equal(dashboardAgain.json.dashboard.user.id, userId);
+});
+
+test('dashboard stays per-user and accounts plus sessions survive a server restart', async (t) => {
+  const dir = tempDir(t);
+  const first = await startServer(dir);
+
+  const ada = new Client(first.base);
+  const grace = new Client(first.base);
+  const adaSignup = await ada.signup('Ada Lovelace', 'ada@example.com', 'ada-password-1');
+  const graceSignup = await grace.signup('Grace Hopper', 'grace@example.com', 'grace-password-1');
+  assert.equal(adaSignup.status, 201);
+  assert.equal(graceSignup.status, 201);
+  assert.notEqual(adaSignup.json.user.id, graceSignup.json.user.id);
+  const adaCookie = ada.cookie;
+  const adaId = adaSignup.json.user.id;
+  const graceId = graceSignup.json.user.id;
+
+  const adaDash = await ada.call('/api/dashboard');
+  const graceDash = await grace.call('/api/dashboard');
+  assert.equal(adaDash.json.dashboard.user.id, adaId);
+  assert.equal(adaDash.json.dashboard.user.name, 'Ada Lovelace');
+  assert.equal(graceDash.json.dashboard.user.id, graceId);
+  assert.equal(graceDash.json.dashboard.user.name, 'Grace Hopper');
+
+  await first.stop();
+  const second = await serverFor(t, dir);
+
+  const anon = new Client(second.base);
+  assert.equal((await anon.call('/api/auth/me')).json.user, null);
+  assert.equal((await anon.call('/api/dashboard')).status, 401);
+
+  const persistedSession = new Client(second.base);
+  persistedSession.cookie = adaCookie;
+  const meAfterRestart = await persistedSession.call('/api/auth/me');
+  assert.equal(meAfterRestart.json.user.id, adaId);
+
+  const adaReopened = new Client(second.base);
+  const login = await adaReopened.login('ada@example.com', 'ada-password-1');
+  assert.equal(login.status, 200);
+  assert.equal(login.json.user.id, adaId);
+  const reopenedDash = await adaReopened.call('/api/dashboard');
+  assert.equal(reopenedDash.status, 200);
+  assert.equal(reopenedDash.json.dashboard.user.id, adaId);
+});
+
+test('invalid auth payloads, duplicates and unknown routes return clean errors', async (t) => {
+  const dir = tempDir(t);
+  const srv = await serverFor(t, dir);
+  const api = new Client(srv.base);
+
+  const signedUp = await api.signup('Ada Lovelace', 'ada@example.com', 'correct-horse-42');
+  assert.equal(signedUp.status, 201);
+
+  const duplicate = await new Client(srv.base).signup(
+    'Another Ada',
+    'ADA@example.com',
+    'another-pass-123',
+  );
+  assert.equal(duplicate.status, 409);
+  assert.equal(duplicate.json.error.message, 'An account with this email already exists.');
+
+  const badSignup = await new Client(srv.base).signup('', 'not-an-email', 'short');
+  assert.equal(badSignup.status, 400);
+  assert.equal(badSignup.json.error.message, 'Check the account fields.');
+  assert.ok(badSignup.json.error.fields.name);
+  assert.ok(badSignup.json.error.fields.email);
+  assert.ok(badSignup.json.error.fields.password);
+
+  const longName = await new Client(srv.base).signup(
+    'x'.repeat(41),
+    'long@example.com',
+    'long-name-pass-1',
+  );
+  assert.equal(longName.status, 400);
+  assert.ok(longName.json.error.fields.name);
+
+  const badLogin = await new Client(srv.base).login('nope', '');
+  assert.equal(badLogin.status, 400);
+  assert.ok(badLogin.json.error.fields.email);
+  assert.ok(badLogin.json.error.fields.password);
+
+  const unknownLogin = await new Client(srv.base).login('ghost@example.com', 'some-password-1');
+  assert.equal(unknownLogin.status, 401);
+  assert.equal(unknownLogin.json.error.message, 'Invalid email or password.');
+
+  const unknownRoute = await api.call('/api/not-real');
+  assert.equal(unknownRoute.status, 404);
+  assert.equal(unknownRoute.json.error.message, 'Unknown API route.');
+
+  const malformed = await api.call('/api/auth/login', {
+    method: 'POST',
+    rawBody: '{"email":',
+  });
+  assert.equal(malformed.status, 400);
+  assert.ok(malformed.json.error.message);
+
+  const dashboard = await api.call('/api/dashboard');
+  assert.equal(dashboard.status, 200);
+  assert.equal(dashboard.json.dashboard.user.email, 'ada@example.com');
+});
+
+test('version 2 database migrates to dashboard schema and keeps existing accounts', async (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'birddev.db');
+  createLegacyV2Database(file);
+
+  const srv = await serverFor(t, dir);
+  const api = new Client(srv.base);
+
+  const legacyLogin = await api.login('legacy@example.com', 'legacy-pass-9');
+  assert.equal(legacyLogin.status, 200);
+  assert.equal(legacyLogin.json.user.id, 7);
+  assert.equal(legacyLogin.json.user.name, 'Legacy User');
+  assert.equal(legacyLogin.json.user.createdAt, '2025-01-05T00:00:00.000Z');
+
+  const dashboard = await api.call('/api/dashboard');
+  assert.equal(dashboard.status, 200);
+  assert.equal(dashboard.json.dashboard.user.id, 7);
+  assert.ok(dashboard.json.dashboard.stats.daysActive >= 1);
+  assert.equal(dashboard.json.dashboard.stats.memberSince, '2025-01-05T00:00:00.000Z');
+
+  assert.equal((await api.call('/api/snippets')).status, 404);
+  assert.equal((await api.call('/api/stats')).status, 404);
+
+  const fresh = new Client(srv.base);
+  const newAccount = await fresh.signup('New User', 'new@example.com', 'brand-new-pass-1');
+  assert.equal(newAccount.status, 201);
+
+  const { tables, version } = readTables(file);
+  assert.equal(version, 3);
+  assert.ok(!tables.includes('snippets'));
+  assert.ok(!tables.includes('snippet_tags'));
+  assert.ok(tables.includes('users'));
+  assert.ok(tables.includes('sessions'));
+
+  const db = new DatabaseSync(file);
+  const users = db.prepare('SELECT email FROM users ORDER BY id').all().map((r) => r.email);
+  db.close();
+  assert.deepEqual(users, ['legacy@example.com', 'new@example.com']);
+});
+
+test('version 1 database cold-starts into the dashboard schema', async (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'birddev.db');
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE snippets (id TEXT PRIMARY KEY, title TEXT NOT NULL, code TEXT NOT NULL);
+    CREATE TABLE snippet_tags (snippet_id TEXT NOT NULL, tag TEXT NOT NULL);
     PRAGMA user_version = 1;
   `);
-  legacy
-    .prepare(
-      `INSERT INTO snippets (id, title, description, language, code, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run('legacy-1', 'Legacy snippet', '', 'text', 'old code', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
-  legacy.close();
+  db.prepare("INSERT INTO snippets (id, title, code) VALUES ('s1', 'Old', 'x')").run();
+  db.close();
 
-  const { stop, client } = await startServer({ dataDir: dir });
-  const api = client();
-  try {
-    const health = await api.call('/api/health');
-    assert.equal(health.status, 200);
+  const srv = await serverFor(t, dir);
+  const api = new Client(srv.base);
+  assert.equal((await api.call('/api/dashboard')).status, 401);
+  const signup = await api.signup('Fresh User', 'fresh@example.com', 'fresh-password-1');
+  assert.equal(signup.status, 201);
+  assert.equal((await api.call('/api/dashboard')).status, 200);
 
-    const created = await signup(api.call, { email: 'migrated@example.com' });
-    assert.equal(created.status, 201);
-
-    const list = await api.call('/api/snippets');
-    assert.equal(list.status, 200);
-    assert.deepEqual(list.json.snippets, [], 'legacy rows are not exposed to new accounts');
-    assert.equal((await api.call('/api/snippets/legacy-1')).status, 404);
-
-    const fresh = await api.call('/api/snippets', post({ title: 'New', code: 'const x = 1;' }));
-    assert.equal(fresh.status, 201);
-    assert.equal((await api.call('/api/snippets')).json.snippets.length, 1);
-  } finally {
-    await stop();
-  }
+  const { tables, version } = readTables(file);
+  assert.equal(version, 3);
+  assert.ok(!tables.includes('snippets'));
+  assert.ok(!tables.includes('snippet_tags'));
+  assert.ok(tables.includes('users'));
 });
