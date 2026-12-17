@@ -153,13 +153,11 @@ export function SnippetLibrary({ onLibraryChange }: { onLibraryChange: () => voi
   const heading = useMemo(() => {
     if (loading) return 'Loading snippets…';
     const count = snippets.length;
-    const total = tags.reduce((sum, tag) => sum, 0);
-    void total;
     if (query || activeTag) {
       return `${count} matching snippet${count === 1 ? '' : 's'}`;
     }
     return `${count} snippet${count === 1 ? '' : 's'} in your library`;
-  }, [loading, snippets.length, query, activeTag, tags]);
+  }, [loading, snippets.length, query, activeTag]);
 
   return (
     <section className="panel" aria-labelledby="snippets-heading">
