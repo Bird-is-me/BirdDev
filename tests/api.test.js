@@ -10,7 +10,7 @@ import { hashPassword } from '../server/auth.js';
 async function startServer(dataDir) {
   const app = createApp({ dataDir });
   const server = await new Promise((resolve) => {
-    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    const s = app.listen(0, '0.0.0.0', () => resolve(s));
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   let closed = false;
