@@ -8,7 +8,8 @@ import { createApp } from '../server/index.js';
 async function startServer() {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'birddev-test-'));
   const app = createApp({ dataDir });
-  const server = app.listen(0, '127.0.0.1');
+  // Bind all interfaces like the production server; clients still connect via loopback.
+  const server = app.listen(0, '0.0.0.0');
   await new Promise((resolve) => server.once('listening', resolve));
   const { port } = server.address();
   const base = `http://127.0.0.1:${port}`;
