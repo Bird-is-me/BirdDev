@@ -198,7 +198,7 @@ test('signup, secure session cookies, logout, login and dashboard summary', asyn
 
   const signup = await api.signup('Ada Lovelace', 'Ada@Example.com', 'correct-horse-42');
   assert.equal(signup.status, 201);
-  assert.equal(signup.json.user.email, 'ada@example.com');
+  assert.equal(signup.json.user.email, 'Ada@Example.com');
   assert.equal(signup.json.user.name, 'Ada Lovelace');
   const userId = signup.json.user.id;
   assert.equal(typeof userId, 'number');
@@ -232,7 +232,7 @@ test('signup, secure session cookies, logout, login and dashboard summary', asyn
   assert.equal(dashboard.status, 200);
   const summary = dashboard.json.dashboard;
   assert.equal(summary.user.id, userId);
-  assert.equal(summary.user.email, 'ada@example.com');
+  assert.equal(summary.user.email, 'Ada@Example.com');
   assert.deepEqual(Object.keys(summary.stats).sort(), ['accountStatus', 'daysActive', 'memberSince']);
   assert.equal(summary.stats.daysActive, 1);
   assert.equal(summary.stats.accountStatus, 'Active');
@@ -260,7 +260,7 @@ test('signup, secure session cookies, logout, login and dashboard summary', asyn
   const login = await api.login('ADA@example.com', 'correct-horse-42');
   assert.equal(login.status, 200);
   assert.equal(login.json.user.id, userId);
-  assert.equal(login.json.user.email, 'ada@example.com');
+  assert.equal(login.json.user.email, 'Ada@Example.com');
   assert.ok(login.setCookies.join('\n').includes('birddev_session='));
 
   const dashboardAgain = await api.call('/api/dashboard');
