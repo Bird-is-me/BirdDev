@@ -2,12 +2,39 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import {
+  DUMMY_AUTH,
+  SESSION_COOKIE,
+  SESSION_TTL_MS,
+  SESSION_TTL_SECONDS,
+  hashPassword,
+  hashSessionToken,
+  newSessionToken,
+  parseCookies,
+  sessionCookie,
+  verifyPassword,
+} from './auth.js';
 import { createStore } from './store.js';
-import { validateSnippet } from './validate.js';
+import { validateLogin, validateSignup, validateSnippet } from './validate.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const defaultDataDir = process.env.DATA_DIR || path.join(here, '..', 'data');
 const distDir = path.resolve(here, '..', 'dist');
+
+const INVALID_LOGIN = { error: { message: 'Invalid email or password.' } };
+
+function requestIsSecure(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return (
+    req.secure ||
+    proto === 'https' ||
+    process.env.NODE_ENV === 'production' ||
+    process.env.COOKIE_SECURE === 'true'
+  );
+}
 
 export function createApp({ dataDir = defaultDataDir } = {}) {
   const store = createStore({ dataDir });
@@ -28,6 +55,51 @@ export function createApp({ dataDir = defaultDataDir } = {}) {
     next();
   });
 
+  app.use('/api', (req, _res, next) => {
+    req.user = null;
+    req.sessionTokenHash = null;
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    if (token) {
+      const tokenHash = hashSessionToken(token);
+      const user = store.sessionUser(tokenHash);
+      if (user) {
+        req.user = user;
+        req.sessionTokenHash = tokenHash;
+      }
+    }
+    next();
+  });
+
+  const requireUser = (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: { message: 'Sign in to access your library.' } });
+    }
+    return next();
+  };
+
+  function startSession(req, res, userId) {
+    const now = Date.now();
+    store.purgeExpiredSessions(now);
+    const token = newSessionToken();
+    store.createSession({
+      tokenHash: hashSessionToken(token),
+      userId,
+      expiresAt: now + SESSION_TTL_MS,
+    });
+    res.setHeader(
+      'Set-Cookie',
+      sessionCookie(token, { secure: requestIsSecure(req), maxAge: SESSION_TTL_SECONDS }),
+    );
+  }
+
+  function clearSession(req, res) {
+    if (req.sessionTokenHash) store.deleteSession(req.sessionTokenHash);
+    res.setHeader(
+      'Set-Cookie',
+      sessionCookie('', { secure: requestIsSecure(req), maxAge: 0 }),
+    );
+  }
+
   app.get('/api/health', (_req, res, next) => {
     try {
       store.ping();
@@ -37,49 +109,121 @@ export function createApp({ dataDir = defaultDataDir } = {}) {
     }
   });
 
-  app.get('/api/stats', (_req, res, next) => {
+  app.get('/api/auth/me', (req, res) => {
+    res.json({ user: req.user ?? null });
+  });
+
+  app.post('/api/auth/signup', (req, res, next) => {
     try {
-      res.json(store.stats());
+      const { errors, value } = validateSignup(req.body);
+      if (errors) {
+        return res
+          .status(400)
+          .json({ error: { message: 'Check the account fields.', fields: errors } });
+      }
+      if (store.findUserCredentials(value.email)) {
+        return res.status(409).json({ error: { message: 'An account with this email already exists.' } });
+      }
+      const { hash, salt } = hashPassword(value.password);
+      let user;
+      try {
+        user = store.createUser({
+          email: value.email,
+          emailDisplay: value.emailDisplay,
+          name: value.name,
+          passwordHash: hash,
+          passwordSalt: salt,
+        });
+      } catch (err) {
+        if (/UNIQUE constraint failed/i.test(String(err?.message ?? ''))) {
+          return res
+            .status(409)
+            .json({ error: { message: 'An account with this email already exists.' } });
+        }
+        throw err;
+      }
+      startSession(req, res, user.id);
+      res.status(201).json({ user });
     } catch (err) {
       next(err);
     }
   });
 
-  app.get('/api/tags', (_req, res, next) => {
+  app.post('/api/auth/login', (req, res, next) => {
     try {
-      res.json({ tags: store.tags() });
+      const { errors, value } = validateLogin(req.body);
+      if (errors) {
+        return res
+          .status(400)
+          .json({ error: { message: 'Check the account fields.', fields: errors } });
+      }
+      const record = store.findUserCredentials(value.email);
+      if (!record) {
+        verifyPassword(value.password, DUMMY_AUTH.salt, DUMMY_AUTH.hash);
+        return res.status(401).json(INVALID_LOGIN);
+      }
+      if (!verifyPassword(value.password, record.passwordSalt, record.passwordHash)) {
+        return res.status(401).json(INVALID_LOGIN);
+      }
+      startSession(req, res, record.user.id);
+      res.json({ user: record.user });
     } catch (err) {
       next(err);
     }
   });
 
-  app.get('/api/snippets', (req, res, next) => {
+  app.post('/api/auth/logout', (req, res, next) => {
+    try {
+      clearSession(req, res);
+      res.status(204).end();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/stats', requireUser, (req, res, next) => {
+    try {
+      res.json(store.stats(req.user.id));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/tags', requireUser, (req, res, next) => {
+    try {
+      res.json({ tags: store.tags(req.user.id) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/snippets', requireUser, (req, res, next) => {
     try {
       const q = typeof req.query.q === 'string' ? req.query.q : '';
       const tag = typeof req.query.tag === 'string' ? req.query.tag : '';
       const language = typeof req.query.language === 'string' ? req.query.language : '';
-      res.json({ snippets: store.list({ q, tag, language }) });
+      res.json({ snippets: store.list(req.user.id, { q, tag, language }) });
     } catch (err) {
       next(err);
     }
   });
 
-  app.post('/api/snippets', (req, res, next) => {
+  app.post('/api/snippets', requireUser, (req, res, next) => {
     try {
       const { errors, value } = validateSnippet(req.body);
       if (errors) {
         return res.status(400).json({ error: { message: 'Check the snippet fields.', fields: errors } });
       }
-      const created = store.create(value);
+      const created = store.create(req.user.id, value);
       res.status(201).json({ snippet: created });
     } catch (err) {
       next(err);
     }
   });
 
-  app.get('/api/snippets/:id', (req, res, next) => {
+  app.get('/api/snippets/:id', requireUser, (req, res, next) => {
     try {
-      const snippet = store.get(req.params.id);
+      const snippet = store.get(req.user.id, req.params.id);
       if (!snippet) return res.status(404).json({ error: { message: 'Snippet not found.' } });
       res.json({ snippet });
     } catch (err) {
@@ -87,13 +231,13 @@ export function createApp({ dataDir = defaultDataDir } = {}) {
     }
   });
 
-  app.put('/api/snippets/:id', (req, res, next) => {
+  app.put('/api/snippets/:id', requireUser, (req, res, next) => {
     try {
       const { errors, value } = validateSnippet(req.body, { partial: true });
       if (errors) {
         return res.status(400).json({ error: { message: 'Check the snippet fields.', fields: errors } });
       }
-      const updated = store.update(req.params.id, value);
+      const updated = store.update(req.user.id, req.params.id, value);
       if (!updated) return res.status(404).json({ error: { message: 'Snippet not found.' } });
       res.json({ snippet: updated });
     } catch (err) {
@@ -101,9 +245,9 @@ export function createApp({ dataDir = defaultDataDir } = {}) {
     }
   });
 
-  app.delete('/api/snippets/:id', (req, res, next) => {
+  app.delete('/api/snippets/:id', requireUser, (req, res, next) => {
     try {
-      const removed = store.remove(req.params.id);
+      const removed = store.remove(req.user.id, req.params.id);
       if (!removed) return res.status(404).json({ error: { message: 'Snippet not found.' } });
       res.status(204).end();
     } catch (err) {
