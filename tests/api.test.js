@@ -92,7 +92,7 @@ test('CRUD endpoints persist snippets and tags in the SQLite database across res
     });
     assert.equal(updated.status, 200);
     assert.equal(updated.json.snippet.title, 'Trim helper v2');
-    assert.deepEqual(updated.json.snippet.tags, ['text', 'utils']);
+    assert.deepEqual(updated.json.snippet.tags, ['utils', 'text']);
     assert.equal(updated.json.snippet.code, 'export const trim = (s) => s.trim();');
 
     const search = await call('/api/snippets?q=trim%20helper');
