@@ -54,7 +54,7 @@ export function AuthPage({ mode, onModeChange, onAuthenticated }: Props) {
           <img className="logo" src="/bird.png" alt="BirdDev logo" width={48} height={48} />
           <div>
             <span className="auth-logo-text">BirdDev</span>
-            <p className="muted">Your personal snippet library</p>
+            <p className="muted">Your personal dashboard</p>
           </div>
         </div>
 
@@ -62,8 +62,8 @@ export function AuthPage({ mode, onModeChange, onAuthenticated }: Props) {
           <h2 id="auth-heading">{isSignup ? 'Create your account' : 'Sign in to BirdDev'}</h2>
           <p className="muted auth-sub">
             {isSignup
-              ? 'Save and organise your own code snippets in one place.'
-              : 'Welcome back. Sign in to open your snippet library.'}
+              ? 'Create an account to open your personal dashboard.'
+              : 'Welcome back. Sign in to open your dashboard.'}
           </p>
 
           <form className="auth-form" onSubmit={handleSubmit} noValidate>
@@ -133,7 +133,7 @@ export function AuthPage({ mode, onModeChange, onAuthenticated }: Props) {
         </section>
 
         <footer className="footer muted">
-          Accounts and snippets are stored in the server&apos;s SQLite database.
+          Accounts are stored in the server&apos;s SQLite database.
         </footer>
       </main>
     </div>
