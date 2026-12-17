@@ -108,35 +108,6 @@ h3 {
   color: var(--text);
 }
 
-.tabs {
-  display: flex;
-  gap: 6px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 20px;
-}
-
-.tab {
-  background: none;
-  border: none;
-  color: var(--muted);
-  padding: 10px 16px;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  border-radius: 8px 8px 0 0;
-}
-
-.tab:hover {
-  color: var(--text);
-}
-
-.tab-active {
-  color: var(--text);
-  border-bottom-color: var(--accent);
-  background: rgba(255, 255, 255, 0.06);
-}
-
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -331,8 +302,7 @@ label > span {
   margin-top: 4px;
 }
 
-.form-actions,
-.tool-actions {
+.form-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
@@ -405,76 +375,6 @@ label > span {
   text-align: center;
 }
 
-.toolbox {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  align-items: start;
-}
-
-.tool {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.tool textarea {
-  margin-top: 4px;
-}
-
-.segmented {
-  display: inline-flex;
-  gap: 4px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 3px;
-  width: fit-content;
-}
-
-.segmented button {
-  background: none;
-  border: none;
-  border-radius: 6px;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 6px 12px;
-}
-
-.segmented .seg-active {
-  background: rgba(255, 255, 255, 0.13);
-  color: var(--text);
-}
-
-.kv {
-  margin: 0;
-  display: grid;
-  gap: 6px;
-}
-
-.kv div {
-  display: grid;
-  grid-template-columns: 150px 1fr;
-  gap: 8px;
-  font-size: 12.5px;
-  background: #090909;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 10px;
-}
-
-.kv dt {
-  color: var(--muted);
-}
-
-.kv dd {
-  margin: 0;
-  font-family: var(--mono);
-  word-break: break-all;
-}
-
 .footer {
   margin-top: 28px;
   text-align: center;
@@ -494,10 +394,6 @@ label > span {
 
 @media (max-width: 640px) {
   .form-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .kv div {
     grid-template-columns: 1fr;
   }
 

@@ -12,9 +12,15 @@ const distDir = path.resolve(here, '..', 'dist');
 export function createApp({ dataDir = defaultDataDir } = {}) {
   const store = createStore({ dataDir });
   const app = express();
+  app.locals.store = store;
 
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
+
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -22,52 +28,58 @@ export function createApp({ dataDir = defaultDataDir } = {}) {
     next();
   });
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'birddev', time: new Date().toISOString() });
-  });
-
-  app.get('/api/stats', async (_req, res, next) => {
+  app.get('/api/health', (_req, res, next) => {
     try {
-      res.json(await store.stats());
+      store.ping();
+      res.json({ status: 'ok', service: 'birddev', db: 'sqlite', time: new Date().toISOString() });
     } catch (err) {
       next(err);
     }
   });
 
-  app.get('/api/tags', async (_req, res, next) => {
+  app.get('/api/stats', (_req, res, next) => {
     try {
-      res.json({ tags: await store.tags() });
+      res.json(store.stats());
     } catch (err) {
       next(err);
     }
   });
 
-  app.get('/api/snippets', async (req, res, next) => {
+  app.get('/api/tags', (_req, res, next) => {
+    try {
+      res.json({ tags: store.tags() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/snippets', (req, res, next) => {
     try {
       const q = typeof req.query.q === 'string' ? req.query.q : '';
       const tag = typeof req.query.tag === 'string' ? req.query.tag : '';
-      res.json({ snippets: await store.list({ q, tag }) });
+      const language = typeof req.query.language === 'string' ? req.query.language : '';
+      res.json({ snippets: store.list({ q, tag, language }) });
     } catch (err) {
       next(err);
     }
   });
 
-  app.post('/api/snippets', async (req, res, next) => {
+  app.post('/api/snippets', (req, res, next) => {
     try {
       const { errors, value } = validateSnippet(req.body);
       if (errors) {
         return res.status(400).json({ error: { message: 'Check the snippet fields.', fields: errors } });
       }
-      const created = await store.create(value);
+      const created = store.create(value);
       res.status(201).json({ snippet: created });
     } catch (err) {
       next(err);
     }
   });
 
-  app.get('/api/snippets/:id', async (req, res, next) => {
+  app.get('/api/snippets/:id', (req, res, next) => {
     try {
-      const snippet = await store.get(req.params.id);
+      const snippet = store.get(req.params.id);
       if (!snippet) return res.status(404).json({ error: { message: 'Snippet not found.' } });
       res.json({ snippet });
     } catch (err) {
@@ -75,13 +87,13 @@ export function createApp({ dataDir = defaultDataDir } = {}) {
     }
   });
 
-  app.put('/api/snippets/:id', async (req, res, next) => {
+  app.put('/api/snippets/:id', (req, res, next) => {
     try {
       const { errors, value } = validateSnippet(req.body, { partial: true });
       if (errors) {
         return res.status(400).json({ error: { message: 'Check the snippet fields.', fields: errors } });
       }
-      const updated = await store.update(req.params.id, value);
+      const updated = store.update(req.params.id, value);
       if (!updated) return res.status(404).json({ error: { message: 'Snippet not found.' } });
       res.json({ snippet: updated });
     } catch (err) {
@@ -89,9 +101,9 @@ export function createApp({ dataDir = defaultDataDir } = {}) {
     }
   });
 
-  app.delete('/api/snippets/:id', async (req, res, next) => {
+  app.delete('/api/snippets/:id', (req, res, next) => {
     try {
-      const removed = await store.remove(req.params.id);
+      const removed = store.remove(req.params.id);
       if (!removed) return res.status(404).json({ error: { message: 'Snippet not found.' } });
       res.status(204).end();
     } catch (err) {
@@ -137,7 +149,15 @@ if (isMain) {
   const port = Number(process.env.PORT) || 3000;
   const host = '0.0.0.0';
   const app = createApp();
-  app.listen(port, host, () => {
-    console.log(`[birddev] listening on http://${host}:${port}`);
+  const server = app.listen(port, host, () => {
+    console.log(`[birddev] listening on http://${host}:${port} (sqlite: ${app.locals.store.file})`);
   });
+  const shutdown = () => {
+    server.close(() => {
+      app.locals.store.close();
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }

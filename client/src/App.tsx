@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SnippetLibrary } from './components/SnippetLibrary';
-import { Toolbox } from './components/Toolbox';
 import { api, type Stats } from './lib/api';
 
-type Tab = 'snippets' | 'toolbox';
-
 export default function App() {
-  const [tab, setTab] = useState<Tab>('snippets');
   const [stats, setStats] = useState<Stats | null>(null);
 
   const loadStats = useCallback(async () => {
@@ -28,7 +24,7 @@ export default function App() {
           <img className="logo" src="/bird.png" alt="BirdDev logo" width={40} height={40} />
           <div>
             <h1>BirdDev</h1>
-            <p className="muted">Developer toolbox</p>
+            <p className="muted">Snippet library</p>
           </div>
         </div>
         {stats && (
@@ -49,33 +45,12 @@ export default function App() {
         )}
       </header>
 
-      <nav className="tabs" role="tablist" aria-label="Sections">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'snippets'}
-          className={tab === 'snippets' ? 'tab tab-active' : 'tab'}
-          onClick={() => setTab('snippets')}
-        >
-          Snippets
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'toolbox'}
-          className={tab === 'toolbox' ? 'tab tab-active' : 'tab'}
-          onClick={() => setTab('toolbox')}
-        >
-          Toolbox
-        </button>
-      </nav>
-
       <main className="content">
-        {tab === 'snippets' ? <SnippetLibrary onLibraryChange={() => void loadStats()} /> : <Toolbox />}
+        <SnippetLibrary onLibraryChange={() => void loadStats()} />
       </main>
 
       <footer className="footer muted">
-        BirdDev keeps your snippets on the server in a JSON store. Tools run entirely in your browser.
+        Snippets are stored in the server's SQLite database and served by the BirdDev backend.
       </footer>
     </div>
   );

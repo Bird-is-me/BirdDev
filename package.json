@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "BirdDev — a developer toolbox with a persistent snippet library and everyday dev utilities.",
+  "description": "BirdDev — a snippet library backed by a SQLite database and Node backend.",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
     "dev": "node server/index.js",

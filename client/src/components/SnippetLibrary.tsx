@@ -223,7 +223,7 @@ export function SnippetLibrary({ onLibraryChange }: { onLibraryChange: () => voi
                 onChange={(event) => setDraft({ ...draft, title: event.target.value })}
                 required
                 maxLength={120}
-                placeholder="e.g. Debounce helper"
+                placeholder="Snippet title"
               />
               {fieldErrors.title && <em className="field-error">{fieldErrors.title}</em>}
             </label>
