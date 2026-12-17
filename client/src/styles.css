@@ -1,14 +1,15 @@
 :root {
-  --bg: #0e1117;
-  --surface: #161b25;
-  --surface-2: #1d2431;
-  --border: #2a3344;
-  --text: #e6edf7;
-  --muted: #93a1b5;
-  --accent: #4cc2ff;
-  --accent-strong: #1f9fe0;
-  --danger: #ff6b6b;
-  --radius: 12px;
+  --bg: #0d0d0d;
+  --surface: #161616;
+  --surface-2: #1d1d1d;
+  --surface-3: #262626;
+  --border: #2f2f2f;
+  --text: #f2f2f2;
+  --muted: #a3a3a3;
+  --accent: #d9d9d9;
+  --accent-strong: #ededed;
+  --danger: #e58b8b;
+  --radius: 10px;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 
@@ -20,7 +21,7 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background: radial-gradient(1200px 600px at 15% -10%, #1b2638 0%, var(--bg) 55%);
+  background: var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   min-height: 100%;
@@ -48,9 +49,12 @@ body {
 }
 
 .logo {
-  font-size: 30px;
-  line-height: 1;
-  filter: drop-shadow(0 0 12px rgba(76, 194, 255, 0.35));
+  width: 40px;
+  height: 40px;
+  display: block;
+  flex: none;
+  border-radius: 10px;
+  object-fit: contain;
 }
 
 h1 {
@@ -101,7 +105,7 @@ h3 {
   margin: 2px 0 0;
   font-size: 18px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--text);
 }
 
 .tabs {
@@ -128,9 +132,9 @@ h3 {
 }
 
 .tab-active {
-  color: var(--accent);
+  color: var(--text);
   border-bottom-color: var(--accent);
-  background: rgba(76, 194, 255, 0.08);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .panel {
@@ -209,9 +213,9 @@ button:focus-visible {
 }
 
 .chip-active {
-  background: rgba(76, 194, 255, 0.15);
+  background: rgba(255, 255, 255, 0.11);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--text);
 }
 
 .chip-count {
@@ -238,6 +242,7 @@ button:focus-visible {
 
 .btn:hover:not(:disabled) {
   border-color: var(--accent);
+  background: var(--surface-3);
 }
 
 .btn:disabled {
@@ -246,14 +251,14 @@ button:focus-visible {
 }
 
 .btn-primary {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
-  color: #04141f;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #111111;
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
 }
 
 .btn-danger {
@@ -281,10 +286,10 @@ button:focus-visible {
 }
 
 .alert {
-  background: rgba(255, 107, 107, 0.12);
-  border: 1px solid rgba(255, 107, 107, 0.4);
+  background: rgba(229, 139, 139, 0.1);
+  border: 1px solid rgba(229, 139, 139, 0.35);
   border-radius: 8px;
-  color: #ffb3b3;
+  color: #f0b9b9;
   font-size: 13px;
   margin: 10px 0;
   padding: 8px 12px;
@@ -364,10 +369,10 @@ label > span {
 }
 
 .code {
-  background: #0b0f16;
+  background: #090909;
   border: 1px solid var(--border);
   border-radius: 8px;
-  color: #cfe6ff;
+  color: #e4e4e4;
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 1.55;
@@ -385,9 +390,9 @@ label > span {
 }
 
 .lang {
-  background: rgba(76, 194, 255, 0.14);
+  background: rgba(255, 255, 255, 0.09);
   border-radius: 6px;
-  color: var(--accent);
+  color: var(--text);
   font-family: var(--mono);
   font-size: 11px;
   padding: 2px 7px;
@@ -439,8 +444,8 @@ label > span {
 }
 
 .segmented .seg-active {
-  background: rgba(76, 194, 255, 0.18);
-  color: var(--accent);
+  background: rgba(255, 255, 255, 0.13);
+  color: var(--text);
 }
 
 .kv {
@@ -454,7 +459,7 @@ label > span {
   grid-template-columns: 150px 1fr;
   gap: 8px;
   font-size: 12.5px;
-  background: #0b0f16;
+  background: #090909;
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 6px 10px;

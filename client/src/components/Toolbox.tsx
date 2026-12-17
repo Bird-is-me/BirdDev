@@ -38,7 +38,7 @@ function JsonTool() {
       return;
     }
     if (mode === 'validate') {
-      setResult(ok('Valid JSON ✓'));
+      setResult(ok('Valid JSON'));
       return;
     }
     setResult(ok(mode === 'pretty' ? JSON.stringify(parsed, null, 2) : JSON.stringify(parsed)));

@@ -25,9 +25,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <span className="logo" aria-hidden="true">
-            🐦
-          </span>
+          <img className="logo" src="/bird.png" alt="BirdDev logo" width={40} height={40} />
           <div>
             <h1>BirdDev</h1>
             <p className="muted">Developer toolbox</p>
