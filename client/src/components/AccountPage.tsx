@@ -45,7 +45,7 @@ export function AccountPage({ user, onBack, onLogout, loggingOut }: Props) {
 
       <div className="account-actions">
         <button type="button" className="btn" onClick={onBack} disabled={loggingOut}>
-          Back to library
+          Back to dashboard
         </button>
         <button type="button" className="btn btn-danger" onClick={() => void onLogout()} disabled={loggingOut}>
           {loggingOut ? 'Signing out…' : 'Log out'}

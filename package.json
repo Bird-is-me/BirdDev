@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "BirdDev — a snippet library backed by a SQLite database and Node backend.",
+  "description": "BirdDev — an authenticated dashboard backed by a SQLite database and Node backend.",
   "engines": {
     "node": ">=22.13"
   },

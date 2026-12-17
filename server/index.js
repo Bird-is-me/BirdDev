@@ -15,7 +15,7 @@ import {
   verifyPassword,
 } from './auth.js';
 import { createStore } from './store.js';
-import { validateLogin, validateSignup, validateSnippet } from './validate.js';
+import { validateLogin, validateSignup } from './validate.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const defaultDataDir = process.env.DATA_DIR || path.join(here, '..', 'data');
@@ -34,6 +34,14 @@ function requestIsSecure(req) {
     process.env.NODE_ENV === 'production' ||
     process.env.COOKIE_SECURE === 'true'
   );
+}
+
+function daysActiveSince(createdAt, now = new Date()) {
+  const created = new Date(createdAt);
+  if (Number.isNaN(created.getTime())) return 0;
+  const createdDay = Date.UTC(created.getUTCFullYear(), created.getUTCMonth(), created.getUTCDate());
+  const nowDay = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.max(1, Math.floor((nowDay - createdDay) / 86400000) + 1);
 }
 
 export function createApp({ dataDir = defaultDataDir } = {}) {
@@ -72,7 +80,7 @@ export function createApp({ dataDir = defaultDataDir } = {}) {
 
   const requireUser = (req, res, next) => {
     if (!req.user) {
-      return res.status(401).json({ error: { message: 'Sign in to access your library.' } });
+      return res.status(401).json({ error: { message: 'Sign in to access your dashboard.' } });
     }
     return next();
   };
@@ -181,75 +189,24 @@ export function createApp({ dataDir = defaultDataDir } = {}) {
     }
   });
 
-  app.get('/api/stats', requireUser, (req, res, next) => {
+  app.get('/api/dashboard', requireUser, (req, res, next) => {
     try {
-      res.json(store.stats(req.user.id));
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  app.get('/api/tags', requireUser, (req, res, next) => {
-    try {
-      res.json({ tags: store.tags(req.user.id) });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  app.get('/api/snippets', requireUser, (req, res, next) => {
-    try {
-      const q = typeof req.query.q === 'string' ? req.query.q : '';
-      const tag = typeof req.query.tag === 'string' ? req.query.tag : '';
-      const language = typeof req.query.language === 'string' ? req.query.language : '';
-      res.json({ snippets: store.list(req.user.id, { q, tag, language }) });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  app.post('/api/snippets', requireUser, (req, res, next) => {
-    try {
-      const { errors, value } = validateSnippet(req.body);
-      if (errors) {
-        return res.status(400).json({ error: { message: 'Check the snippet fields.', fields: errors } });
-      }
-      const created = store.create(req.user.id, value);
-      res.status(201).json({ snippet: created });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  app.get('/api/snippets/:id', requireUser, (req, res, next) => {
-    try {
-      const snippet = store.get(req.user.id, req.params.id);
-      if (!snippet) return res.status(404).json({ error: { message: 'Snippet not found.' } });
-      res.json({ snippet });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  app.put('/api/snippets/:id', requireUser, (req, res, next) => {
-    try {
-      const { errors, value } = validateSnippet(req.body, { partial: true });
-      if (errors) {
-        return res.status(400).json({ error: { message: 'Check the snippet fields.', fields: errors } });
-      }
-      const updated = store.update(req.user.id, req.params.id, value);
-      if (!updated) return res.status(404).json({ error: { message: 'Snippet not found.' } });
-      res.json({ snippet: updated });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  app.delete('/api/snippets/:id', requireUser, (req, res, next) => {
-    try {
-      const removed = store.remove(req.user.id, req.params.id);
-      if (!removed) return res.status(404).json({ error: { message: 'Snippet not found.' } });
-      res.status(204).end();
+      const now = new Date();
+      res.json({
+        dashboard: {
+          user: req.user,
+          stats: {
+            daysActive: daysActiveSince(req.user.createdAt, now),
+            accountStatus: 'Active',
+            memberSince: req.user.createdAt,
+          },
+          system: {
+            apiStatus: 'Online',
+            database: 'SQLite',
+            serverTime: now.toISOString(),
+          },
+        },
+      });
     } catch (err) {
       next(err);
     }

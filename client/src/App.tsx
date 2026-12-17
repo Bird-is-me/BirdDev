@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AccountPage } from './components/AccountPage';
 import { AuthPage, type AuthMode } from './components/AuthPage';
-import { SnippetLibrary } from './components/SnippetLibrary';
-import { api, type Stats, type User } from './lib/api';
+import { DashboardPage } from './components/DashboardPage';
+import { api, type User } from './lib/api';
 
 type PathName = '/' | '/login' | '/signup' | '/account';
 
@@ -17,7 +17,6 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
   const [path, setPath] = useState<PathName>(readPath);
-  const [stats, setStats] = useState<Stats | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -59,7 +58,6 @@ export default function App() {
   useEffect(() => {
     const onUnauthorized = () => {
       setUser(null);
-      setStats(null);
     };
     window.addEventListener('birddev:unauthorized', onUnauthorized);
     return () => window.removeEventListener('birddev:unauthorized', onUnauthorized);
@@ -74,29 +72,12 @@ export default function App() {
     }
   }, [checking, user, path, navigate]);
 
-  const loadStats = useCallback(async () => {
-    try {
-      setStats(await api.stats());
-    } catch {
-      setStats(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (user) {
-      void loadStats();
-    } else {
-      setStats(null);
-    }
-  }, [user, loadStats]);
-
   const handleLogout = useCallback(async () => {
     setLoggingOut(true);
     setActionError(null);
     try {
       await api.logout();
       setUser(null);
-      setStats(null);
       navigate('/login', true);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not sign out.');
@@ -143,26 +124,10 @@ export default function App() {
           <img className="logo" src="/bird.png" alt="BirdDev logo" width={40} height={40} />
           <div>
             <h1>BirdDev</h1>
-            <p className="muted">Snippet library</p>
+            <p className="muted">Dashboard</p>
           </div>
         </div>
         <div className="topbar-right">
-          {stats && (
-            <dl className="statbar" aria-label="Library stats">
-              <div>
-                <dt>Snippets</dt>
-                <dd>{stats.snippets}</dd>
-              </div>
-              <div>
-                <dt>Languages</dt>
-                <dd>{stats.languages}</dd>
-              </div>
-              <div>
-                <dt>Tags</dt>
-                <dd>{stats.tags}</dd>
-              </div>
-            </dl>
-          )}
           <div className="topbar-user">
             <button
               type="button"
@@ -205,13 +170,17 @@ export default function App() {
             loggingOut={loggingOut}
           />
         ) : (
-          <SnippetLibrary key={user.id} onLibraryChange={() => void loadStats()} />
+          <DashboardPage
+            user={user}
+            onOpenAccount={() => navigate('/account')}
+            onLogout={handleLogout}
+            loggingOut={loggingOut}
+          />
         )}
       </main>
 
       <footer className="footer muted">
-        Accounts and snippets are stored in the server&apos;s SQLite database and served by the BirdDev
-        backend.
+        Accounts are stored in the server&apos;s SQLite database and served by the BirdDev backend.
       </footer>
     </div>
   );

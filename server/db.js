@@ -2,30 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
-const SCHEMA_V1 = `
-CREATE TABLE IF NOT EXISTS snippets (
-  id TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  language TEXT NOT NULL DEFAULT 'text',
-  code TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS snippet_tags (
-  snippet_id TEXT NOT NULL REFERENCES snippets(id) ON DELETE CASCADE,
-  tag TEXT NOT NULL,
-  PRIMARY KEY (snippet_id, tag)
-);
-
-CREATE INDEX IF NOT EXISTS idx_snippets_updated_at ON snippets(updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_snippet_tags_tag ON snippet_tags(tag);
-`;
-
-const SCHEMA_V2 = `
+const CORE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT NOT NULL UNIQUE,
@@ -47,28 +26,22 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 `;
 
+const LEGACY_TABLE_DROPS = [
+  'DROP TABLE IF EXISTS snippet_tags',
+  'DROP TABLE IF EXISTS snippets',
+];
+
 function migrate(db, fromVersion) {
-  if (fromVersion < 1) {
-    db.exec(SCHEMA_V1);
-  }
-  if (fromVersion < 2) {
-    db.exec(SCHEMA_V2);
-    const columns = db.prepare('PRAGMA table_info(snippets)').all();
-    if (!columns.some((column) => column.name === 'user_id')) {
-      db.exec(
-        'ALTER TABLE snippets ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE',
-      );
-    }
-    db.exec(
-      'CREATE INDEX IF NOT EXISTS idx_snippets_user_id ON snippets(user_id, updated_at DESC)',
-    );
+  if (fromVersion < 3) {
+    db.exec(CORE_SCHEMA);
+    for (const statement of LEGACY_TABLE_DROPS) db.exec(statement);
   }
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
 /**
  * Open (or create) the SQLite database used by the BirdDev backend.
- * The database file lives inside dataDir so data survives process restarts.
+ * The database file lives inside dataDir so accounts survive process restarts.
  */
 export function openDatabase({ dataDir }) {
   fs.mkdirSync(dataDir, { recursive: true });
